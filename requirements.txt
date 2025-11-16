@@ -1,0 +1,7 @@
+﻿# Additional dependencies layered onto the Airflow base image.
+apache-airflow-providers-postgres==5.11.1
+pandas==2.2.2
+requests==2.32.3
+psycopg2-binary==2.9.9
+dvc==3.51.1
+python-dotenv==1.0.1

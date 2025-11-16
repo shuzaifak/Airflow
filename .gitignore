@@ -1,0 +1,35 @@
+﻿# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Airflow specific
+logs/
+logs/*
+tmp/
+.dags/
+
+# DVC cache and state
+/.dvc/cache
+/.dvc/tmp
+/.dvc/lock
+*.log
+
+# Environment artifacts
+.env
+.env.local
+.envrc
+.env.backup
+*.pid
+
+# IDEs
+.vscode/
+.idea/
+
+# Data files tracked via DVC
+/data/apod_data.csv
+/data/*.csv
+/data/*.parquet
+
+# Local orchestration tooling
+.astro/

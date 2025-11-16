@@ -1,0 +1,130 @@
+﻿version: "3.9"
+name: ${COMPOSE_PROJECT_NAME}
+
+x-airflow-common: &airflow-common
+  build:
+    context: .
+    dockerfile: Dockerfile
+  env_file:
+    - .env
+  environment: &airflow-common-env
+    AIRFLOW__CORE__EXECUTOR: CeleryExecutor
+    AIRFLOW__CORE__LOAD_EXAMPLES: "${AIRFLOW_CORE_LOAD_EXAMPLES}"
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@airflow-db:5432/${POSTGRES_DB}
+    AIRFLOW__CELERY__RESULT_BACKEND: db+postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@airflow-db:5432/${POSTGRES_DB}
+    AIRFLOW__CELERY__BROKER_URL: redis://:@airflow-redis:6379/0
+    AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY}
+    AIRFLOW__CORE__DEFAULT_TIMEZONE: UTC
+    AIRFLOW_VAR_TARGET_DATA_PATH: ${TARGET_DATA_PATH}
+    AIRFLOW_VAR_APOD_TABLE_NAME: ${APOD_TABLE_NAME}
+    AIRFLOW_CONN_POSTGRES_APOD: postgresql+psycopg2://${APOD_DB_USER}:${APOD_DB_PASSWORD}@apod-db:5432/${APOD_DB_NAME}
+    PIP_NO_CACHE_DIR: "false"
+  volumes:
+    - ./:/opt/airflow
+  user: "${AIRFLOW_UID:-50000}:${AIRFLOW_GID:-0}"
+  depends_on:
+    airflow-db:
+      condition: service_healthy
+    airflow-redis:
+      condition: service_started
+    apod-db:
+      condition: service_healthy
+  networks:
+    - airflow
+
+services:
+  airflow-db:
+    image: postgres:14
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    volumes:
+      - airflow-db-data:/var/lib/postgresql/data
+    networks:
+      - airflow
+
+  apod-db:
+    image: postgres:14
+    environment:
+      POSTGRES_USER: ${APOD_DB_USER}
+      POSTGRES_PASSWORD: ${APOD_DB_PASSWORD}
+      POSTGRES_DB: ${APOD_DB_NAME}
+    ports:
+      - "${APOD_DB_HOST_PORT}:5432"
+    volumes:
+      - apod-db-data:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${APOD_DB_USER} -d ${APOD_DB_NAME}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - airflow
+
+  airflow-redis:
+    image: redis:7-alpine
+    command: redis-server --save 60 1 --loglevel warning
+    ports:
+      - "${REDIS_HOST_PORT}:6379"
+    networks:
+      - airflow
+
+  airflow-init:
+    <<: *airflow-common
+    entrypoint: ""
+    user: "0:0"
+    command: >-
+      bash -c "
+      airflow db migrate &&
+      airflow users create --username admin --password admin --firstname Data --lastname Engineer --role Admin --email admin@example.com &&
+      airflow variables set nasa_apod_api_key ${AIRFLOW_VAR_NASA_APOD_API_KEY}
+      "
+    depends_on:
+      airflow-db:
+        condition: service_healthy
+      airflow-redis:
+        condition: service_started
+      apod-db:
+        condition: service_healthy
+
+  airflow-webserver:
+    <<: *airflow-common
+    command: webserver
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8080/health"]
+      interval: 10s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+  airflow-scheduler:
+    <<: *airflow-common
+    command: scheduler
+
+  airflow-triggerer:
+    <<: *airflow-common
+    command: triggerer
+
+  airflow-worker:
+    <<: *airflow-common
+    command: celery worker
+    environment:
+      <<: *airflow-common-env
+      AIRFLOW__CORE__EXECUTOR: CeleryExecutor
+
+volumes:
+  airflow-db-data:
+  apod-db-data:
+
+networks:
+  airflow:
+    driver: bridge
